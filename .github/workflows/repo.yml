@@ -66,10 +66,21 @@ jobs:
         run: sudo chown -R runner:docker _site
 
       - name: Build DEB and APT Repos
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           export GPG_FINGERPRINT="${{ steps.import_gpg.outputs.fingerprint }}"
           export ORIGIN="${{ steps.import_gpg.outputs.name }}"
           .github/scripts/build_repos.sh
+
+      - name: Verify signed repository indexes
+        run: |
+          test -s _site/deb/dists/stable/Release
+          test -s _site/deb/dists/stable/InRelease
+          test -s _site/deb/dists/stable/Release.gpg
+          test -s _site/deb/dists/stable/licheervnano-e/binary-riscv64/Packages
+          gpg --verify _site/deb/dists/stable/InRelease
+          gpg --verify _site/deb/dists/stable/Release.gpg _site/deb/dists/stable/Release
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5

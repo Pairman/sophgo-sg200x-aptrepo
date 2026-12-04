@@ -1,4 +1,5 @@
 #!/bin/bash
+set -eo pipefail
 generate_hashes() {
   HASH_TYPE="$1"
   HASH_COMMAND="$2"
@@ -68,11 +69,19 @@ main() {
   export GPG_TTY
   echo "Parsing the repo list"
   if [ ! -e .github/config/package_list.txt ]; then
-    echo ".github/config/package_list.txt not found in $(pwd)"
+    echo ".github/config/package_list.txt not found in $(pwd)" >&2
+    return 1
   fi
   while IFS= read -r repo
   do
-    if release=$(curl -fqs https://api.github.com/repos/${repo}/releases/latest)
+    [ -n "$repo" ] || continue
+    echo "Fetching latest release for $repo"
+    curl_args=(-fsS --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 60
+      -H "Accept: application/vnd.github+json")
+    if [ -n "${GITHUB_TOKEN:-}" ]; then
+      curl_args+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    fi
+    if release=$(curl "${curl_args[@]}" "https://api.github.com/repos/${repo}/releases/latest")
     then
       tag="$(echo "$release" | jq -r '.tag_name')"
       deb_files="$(echo "$release" | jq -r '.assets[] | select(.name | endswith(".deb")) | .name')"
@@ -241,9 +250,20 @@ main() {
         popd >/dev/null
       fi
       done
+    else
+      echo "Failed to retrieve latest release for $repo; refusing to publish an incomplete repository" >&2
+      return 1
     fi
   done < .github/config/package_list.txt
 
+  if [ "$GOT_DEB" -ne 1 ] || ! find _site/deb/pool -type f -name '*.deb' -print -quit | grep -q .; then
+    echo "No Debian packages found; refusing to publish an empty repository" >&2
+    return 1
+  fi
+  if [ ! -d _site/deb/pool/licheervnano-e ] || ! find _site/deb/pool/licheervnano-e -type f -name '*.deb' -print -quit | grep -q .; then
+    echo "LicheeRV Nano packages missing; refusing to publish an incomplete repository" >&2
+    return 1
+  fi
   if [ $GOT_DEB -eq 1 ]
   then
     for component in _site/deb/pool/* ; do
